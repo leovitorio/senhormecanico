@@ -5,8 +5,12 @@ const key = import.meta.env.VITE_SUPABASE_ANON_KEY
 export const SCHEMA = import.meta.env.VITE_SUPABASE_SCHEMA || 'public'
 export const BUCKET = 'senhor_mecanico'
 
+/** false quando o app foi compilado sem as chaves do Supabase (ex.: segredos não cadastrados no GitHub). */
+export const CONFIG_OK = Boolean(url && key)
+
 // Todas as consultas usam um único schema para evitar erros.
-export const supabase = createClient(url, key, {
+// Sem configuração, usa valores neutros só para não quebrar o carregamento; o app mostra o aviso.
+export const supabase = createClient(url || 'https://configuracao-ausente.invalid', key || 'ausente', {
   db: { schema: SCHEMA },
   auth: { persistSession: true, autoRefreshToken: true },
 })
