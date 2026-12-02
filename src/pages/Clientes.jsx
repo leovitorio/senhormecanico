@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Search, Users, Phone, Mail, CarFront, UserPlus, FileText, User, MessageCircle, ClipboardList } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
-import { placa, telefone as fmtTel, whatsappLink, iniciais, data } from '../lib/format'
+import { placa, telefone as fmtTel, whatsappLink, iniciais, data, numeroOS } from '../lib/format'
 import { useToast } from '../context/ToastContext'
 import { Button, EmptyState, EtapaBadge, Field, Input, Modal, Spinner } from '../components/ui'
 
@@ -133,7 +133,7 @@ export default function Clientes() {
                     {historico.map((o) => (
                       <li key={o.id}>
                         <Link to={`/ordens/${o.id}`}>
-                          <span>OS #{o.numero} · <span className="plate sm">{placa(o.veiculo?.placa)}</span></span>
+                          <span>OS {numeroOS(o.numero)} · <span className="plate sm">{placa(o.veiculo?.placa)}</span></span>
                           <span className="muted">{data(o.created_at)}</span>
                           <EtapaBadge etapa={o.etapa} />
                         </Link>

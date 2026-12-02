@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { Building2, Phone, User, FileText, ArrowRight, LogOut } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { telefone, montarEndereco } from '../lib/format'
@@ -19,6 +19,10 @@ export default function Onboarding() {
   const [end, setEnd] = useState(ENDERECO_VAZIO)
   const [salvando, setSalvando] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: k === 'telefone' ? telefone(e.target.value) : e.target.value })
+
+  // Convites pendentes para o e-mail desta conta (mecânico/atendente convidado por uma oficina)
+  const [convites, setConvites] = useState([])
+  useEffect(() => { supabase.rpc('meus_convites').then(({ data }) => setConvites(data || [])) }, [])
 
   async function salvar(e) {
     e.preventDefault()
@@ -42,6 +46,22 @@ export default function Onboarding() {
         <Logo />
         <Button variant="ghost" size="sm" icon={LogOut} onClick={() => setConfirmarSaida(true)}>Sair</Button>
       </div>
+      {convites.length > 0 && (
+        <div className="card onboarding-card convites-pendentes">
+          <div className="card-body stack">
+            <span className="eyebrow">Você tem convite</span>
+            <h2>Entrar na equipe de uma oficina</h2>
+            {convites.map((c) => (
+              <div key={c.token} className="convite-linha">
+                <div><strong>{c.oficina}</strong><span className="muted">{c.filial} · {c.papel === 'atendente' ? 'Atendente' : 'Mecânico'}</span></div>
+                <Link className="btn btn-primary" to={`/convite/${c.token}`}>Ver convite</Link>
+              </div>
+            ))}
+            <p className="muted">Ou, se você é dono de uma oficina, cadastre-a abaixo.</p>
+          </div>
+        </div>
+      )}
+
       <form className="card onboarding-card" onSubmit={salvar}>
         <div className="card-body stack">
           <span className="eyebrow">Passo único</span>

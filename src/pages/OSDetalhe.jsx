@@ -2,17 +2,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, Copy, MessageCircle, ExternalLink, Send, Play, Flag, CarFront, XCircle, Plus, Trash2, Camera,
-  Calculator, ClipboardCheck, History, FileSignature, Wrench, Package, Hourglass, BellRing, Undo2, Gauge, Fuel, CalendarDays, CalendarClock, Phone, Link2, AlertTriangle,
+  Calculator, ClipboardCheck, History, FileSignature, Wrench, Package, Hourglass, BellRing, Undo2, Gauge, Fuel, CalendarDays, CalendarClock, Phone, Link2, AlertTriangle, Paperclip,
 } from 'lucide-react'
-import { supabase, mensagemErro, uploadMidia, fotoUrl, BUCKET } from '../lib/supabase'
-import { moeda, placa, data, dataHora, whatsappLink, linkAcompanhamento, numero } from '../lib/format'
-import { STATUS_CHECK, COMBUSTIVEL } from '../lib/etapas'
+import { supabase, mensagemErro, uploadMidia, uploadAnexo, uploadAudio, ACEITE_ANEXO, fotoUrl, BUCKET } from '../lib/supabase'
+import { moeda, placa, data, dataHora, whatsappLink, linkAcompanhamento, numero, numeroOS } from '../lib/format'
+import { STATUS_CHECK, COMBUSTIVEL, ITEM_RELATO } from '../lib/etapas'
 import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Badge, Button, Card, EmptyState, EtapaBadge, Field, Input, Modal, Segmented, Spinner } from '../components/ui'
 import Stepper from '../components/Stepper'
 import Galeria from '../components/Galeria'
 import CapturaMidia from '../components/CapturaMidia'
+import AnexosLista from '../components/AnexosLista'
+import GravadorAudio from '../components/GravadorAudio'
 import Timeline from '../components/Timeline'
 
 const TABS = [
@@ -35,22 +37,27 @@ export default function OSDetalhe() {
   const [os, setOs] = useState(null)
   const [itens, setItens] = useState([])
   const [fotos, setFotos] = useState([])
+  const [anexos, setAnexos] = useState([])
+  const [enviandoAnexo, setEnviandoAnexo] = useState(false)
+  const [valorInformado, setValorInformado] = useState('')
   const [eventos, setEventos] = useState([])
   const [erro, setErro] = useState(null)
   const [acao, setAcao] = useState(null)
   const [novoItem, setNovoItem] = useState(ITEM_VAZIO)
   const [modalAdicional, setModalAdicional] = useState(false)
   const [enviandoFoto, setEnviandoFoto] = useState(false)
+  const [enviandoAudio, setEnviandoAudio] = useState(false)
 
   const carregar = useCallback(async () => {
-    const [o, i, f, e] = await Promise.all([
+    const [o, i, f, e, ax] = await Promise.all([
       supabase.from('ordens_servico').select('*, cliente:clientes(*), veiculo:veiculos(*)').eq('id', id).single(),
       supabase.from('os_itens').select('*').eq('os_id', id).order('adicional').order('created_at'),
       supabase.from('os_fotos').select('*').eq('os_id', id).order('created_at'),
       supabase.from('os_eventos').select('*').eq('os_id', id).order('created_at', { ascending: false }),
+      supabase.from('os_anexos').select('*').eq('os_id', id).order('created_at'),
     ])
     if (o.error) { setErro(mensagemErro(o.error)); return }
-    setOs(o.data); setItens(i.data || []); setFotos(f.data || []); setEventos(e.data || [])
+    setOs(o.data); setItens(i.data || []); setFotos(f.data || []); setEventos(e.data || []); setAnexos(ax.data || [])
   }, [id])
 
   useEffect(() => { carregar() }, [carregar])
@@ -65,6 +72,11 @@ export default function OSDetalhe() {
       .subscribe()
     return () => { window.removeEventListener('focus', onFocus); supabase.removeChannel(ch) }
   }, [id, carregar])
+
+  // Campo "Valor orçado" acompanha o valor salvo (ganchos sempre antes dos retornos abaixo)
+  useEffect(() => {
+    setValorInformado(os?.valor_informado != null ? Number(os.valor_informado).toFixed(2).replace(".", ",") : "")
+  }, [os?.valor_informado])
 
   if (erro) return <div className="page"><div className="alert alert-erro"><AlertTriangle size={18} /> {erro}</div></div>
   if (!os) return <Spinner label="Carregando ordem de serviço..." />
@@ -107,6 +119,61 @@ export default function OSDetalhe() {
     carregar()
   }
 
+  async function enviarAnexos(files) {
+    if (!files.length) return
+    setEnviandoAnexo(true)
+    try {
+      for (const file of files) {
+        const dados = await uploadAnexo(oficina.id, os.id, file)
+        const { error } = await supabase.from('os_anexos').insert({ os_id: os.id, ...dados })
+        if (error) throw error
+      }
+      toast(`${files.length} arquivo(s) anexado(s) ao orçamento.`)
+      carregar()
+    } catch (err) {
+      toast(mensagemErro(err), 'erro')
+    } finally {
+      setEnviandoAnexo(false)
+    }
+  }
+
+  async function removerAnexo(a) {
+    if (!confirm(`Remover "${a.nome}"?`)) return
+    await supabase.storage.from(BUCKET).remove([a.caminho])
+    const { error } = await supabase.from('os_anexos').delete().eq('id', a.id)
+    if (error) return toast(mensagemErro(error), 'erro')
+    carregar()
+  }
+
+  /** Salva o valor do orçamento informado (substitui a soma dos itens). Vazio = volta a usar os itens. */
+  async function salvarValorInformado(limpar = false) {
+    const txt = limpar ? '' : String(valorInformado).trim()
+    const valor = txt ? Number(txt.replace(/\./g, '').replace(',', '.')) : null
+    if (txt && (Number.isNaN(valor) || valor < 0)) return toast('Informe um valor válido, ex.: 1.250,00', 'erro')
+    const { error } = await supabase.from('ordens_servico').update({ valor_informado: valor }).eq('id', os.id)
+    if (error) return toast(mensagemErro(error), 'erro')
+    toast(valor == null ? 'Orçamento volta a ser a soma dos itens.' : `Valor orçado: ${moeda(valor)}.`)
+    carregar()
+  }
+
+  /** Áudio do relato gravado no detalhe da OS (substitui o anterior, se houver). */
+  async function salvarAudioRelato(blob) {
+    if (os.relato_audio && !confirm('Já existe um áudio do relato. Substituir pelo novo?')) return
+    setEnviandoAudio(true)
+    try {
+      const caminho = await uploadAudio(oficina.id, os.id, blob)
+      const { error } = await supabase.from('ordens_servico').update({ relato_audio: caminho }).eq('id', os.id)
+      if (error) throw error
+      if (os.relato_audio) await supabase.storage.from(BUCKET).remove([os.relato_audio])
+      toast('Áudio do relato salvo.')
+      carregar()
+    } catch (err) {
+      toast(mensagemErro(err), 'erro')
+    } finally {
+      setEnviandoAudio(false)
+    }
+  }
+
   async function salvarPrevisaoEntrega(valor) {
     const { error } = await supabase.from('ordens_servico').update({ previsao_entrega: valor || null }).eq('id', os.id)
     if (error) return toast(mensagemErro(error), 'erro')
@@ -114,13 +181,13 @@ export default function OSDetalhe() {
     carregar()
   }
 
-  async function enviarFotos(files) {
+  async function enviarFotos(files, item = null) {
     if (!files.length) return
     setEnviandoFoto(true)
     try {
       for (const file of files) {
         const { caminho, tipo } = await uploadMidia(oficina.id, os.id, file)
-        const { error } = await supabase.from('os_fotos').insert({ os_id: os.id, caminho, tipo })
+        const { error } = await supabase.from('os_fotos').insert({ os_id: os.id, caminho, tipo, item, legenda: item })
         if (error) throw error
       }
       toast(`${files.length} arquivo(s) adicionado(s).`)
@@ -156,6 +223,11 @@ export default function OSDetalhe() {
   const copiar = async () => { await navigator.clipboard.writeText(link); toast('Link copiado!') }
 
   const itensOrc = itens.filter((i) => !i.adicional)
+  // Fotos/vídeos do relato do cliente ficam junto do relato; as demais na galeria do veículo
+  const fotosRelato = fotos.filter((f) => f.item === ITEM_RELATO)
+  const fotosVeiculo = fotos.filter((f) => f.item !== ITEM_RELATO)
+  // Orçamento informado (anexo de outro sistema + valor digitado) no lugar dos itens
+  const modoInformado = os.valor_informado != null
   const itensAdic = itens.filter((i) => i.adicional)
 
   // ---------- Ação principal por etapa ----------
@@ -172,8 +244,12 @@ export default function OSDetalhe() {
     },
     orcamento: {
       icon: Calculator, titulo: 'Monte o orçamento',
-      texto: itensOrc.length ? `${itensOrc.length} item(ns) · ${moeda(os.valor_orcado)}. Quando estiver pronto, envie para aprovação.` : 'Adicione serviços e peças abaixo e envie para o cliente aprovar.',
-      botao: <Button icon={Send} disabled={!itens.some((i) => i.status === 'pendente')} loading={acao === 'aguardando_aprovacao'}
+      texto: modoInformado
+        ? `Orçamento informado de ${moeda(os.valor_informado)}${anexos.length ? ` com ${anexos.length} anexo(s)` : ''}. Quando estiver pronto, envie para aprovação.`
+        : itensOrc.length ? `${itensOrc.length} item(ns) · ${moeda(os.valor_orcado)}. Quando estiver pronto, envie para aprovação.`
+          : 'Adicione serviços e peças abaixo — ou anexe o orçamento do seu sistema e informe o valor — e envie para o cliente aprovar.',
+      botao: <Button icon={Send} disabled={modoInformado ? !(Number(os.valor_informado) > 0) : !itens.some((i) => i.status === 'pendente')}
+        loading={acao === 'aguardando_aprovacao'}
         onClick={() => mudarEtapa('aguardando_aprovacao', 'Orçamento enviado! Avise o cliente pelo WhatsApp.')}>Enviar orçamento</Button>,
     },
     aguardando_aprovacao: {
@@ -261,7 +337,7 @@ export default function OSDetalhe() {
           <div className="os-head-text">
             <h1>{nomeCarro} {os.veiculo.ano && <span className="muted">· {os.veiculo.ano}</span>}</h1>
             <div className="os-head-meta">
-              <span>OS #{os.numero}{temFiliais ? ` · ${nomeFilial(os.filial_id)}` : ''}</span>
+              <span>OS {numeroOS(os.numero)}{temFiliais ? ` · ${nomeFilial(os.filial_id)}` : ''}</span>
               <span>{os.cliente.nome}</span>
               {os.cliente.telefone && <a href={`tel:${os.cliente.telefone}`}><Phone size={13} /> {os.cliente.telefone}</a>}
             </div>
@@ -273,136 +349,174 @@ export default function OSDetalhe() {
 
       <Card padded className="stepper-card"><Stepper etapa={os.etapa} /></Card>
 
-      <div className="os-layout">
-        <div className="os-col-main">
-          {a && (
-            <div className={`action-card tom-${a.tom || 'blue'}`}>
-              <span className="action-icon"><a.icon size={22} /></span>
-              <div className="action-text">
-                <h3>{a.titulo}</h3>
-                <p>{a.texto}</p>
-              </div>
-              {a.botao && <div className="action-btn">{a.botao}</div>}
-            </div>
-          )}
-
-          <div className="tabs" role="tablist">
-            {TABS.map((t) => (
-              <button key={t.value} role="tab" className={`tab ${tab === t.value ? 'active' : ''}`}
-                onClick={() => setParams(t.value === 'orcamento' ? {} : { tab: t.value }, { replace: true })}>
-                <t.icon size={16} /> <span>{t.label}</span>
-                {t.value === 'checkin' && fotos.length > 0 && <span className="tab-count">{fotos.length}</span>}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'orcamento' && (
-            <Card>
-              {editavel && formItem(false)}
-              {itensOrc.length === 0 && !editavel
-                ? <EmptyState icon={Calculator} title="Sem itens no orçamento" />
-                : listaItens(itensOrc, editavel)}
-              {itensAdic.length > 0 && (
-                <>
-                  <h4 className="sub-title"><BellRing size={15} /> Serviços adicionais</h4>
-                  {listaItens(itensAdic, false)}
-                </>
-              )}
-              {!editavel && !encerrada && os.etapa !== 'aguardando_aprovacao' && (
-                <Button variant="soft" icon={Plus} className="mt" onClick={() => setModalAdicional(true)}>Serviço adicional</Button>
-              )}
-              <div className="totals">
-                <div><span>Orçado</span><strong>{moeda(os.valor_orcado)}</strong></div>
-                <div className="total-main"><span>Aprovado</span><strong>{moeda(os.valor_aprovado)}</strong></div>
-              </div>
-            </Card>
-          )}
-
-          {tab === 'checkin' && (
-            <div className="stack">
-              <Card title="Fotos e vídeos do veículo" subtitle="Registre avarias e o estado geral" icon={Camera}
-                action={!encerrada && <CapturaMidia onArquivos={enviarFotos} loading={enviandoFoto} />}>
-                {fotos.length
-                  ? <Galeria fotos={fotos} onRemover={!encerrada ? removerFoto : null} />
-                  : <div className="dropzone">
-                      <Camera size={26} /><span>Nenhuma foto ou vídeo ainda</span>
-                      <small>Use os botões Foto e Vídeo para abrir a câmera do aparelho</small>
-                    </div>}
-              </Card>
-              <Card title="Dados de entrada" icon={Gauge}>
-                <div className="kv-grid">
-                  <div><Gauge size={16} /><span>KM</span><strong>{os.km_entrada != null ? numero(os.km_entrada) : '—'}</strong></div>
-                  <div><Fuel size={16} /><span>Combustível</span><strong>{COMBUSTIVEL.find((c) => c.v === os.combustivel)?.label || '—'}</strong></div>
-                  <div><CalendarDays size={16} /><span>Entrada</span><strong>{dataHora(os.created_at)}</strong></div>
-                  <div><CalendarClock size={16} /><span>Retorno do orçamento</span><strong>{os.previsao_orcamento ? dataHora(os.previsao_orcamento) : '—'}</strong></div>
-                  <div>
-                    <CalendarDays size={16} /><span>Previsão de entrega</span>
-                    {encerrada
-                      ? <strong>{data(os.previsao_entrega)}</strong>
-                      : <input type="date" className="input input-inline" aria-label="Previsão de entrega"
-                          value={os.previsao_entrega || ''} onChange={(e) => salvarPrevisaoEntrega(e.target.value)} />}
-                  </div>
-                </div>
-                <ul className="check-view">
-                  {Object.entries(os.checklist || {}).map(([k, v]) => (
-                    <li key={k}><span>{k}</span><Badge tom={STATUS_CHECK[v]?.tom} dot>{STATUS_CHECK[v]?.label}</Badge></li>
-                  ))}
-                </ul>
-                {(os.relato_cliente || os.relato_audio) && <h4 className="sub-title">Relato do cliente</h4>}
-                {os.relato_cliente && <p className="pre">{os.relato_cliente}</p>}
-                {os.relato_audio && <audio className="relato-player" src={fotoUrl(os.relato_audio)} controls preload="metadata" />}
-                {os.observacoes && <><h4 className="sub-title">Observações</h4><p className="pre">{os.observacoes}</p></>}
-              </Card>
-            </div>
-          )}
-
-          {tab === 'historico' && <Card><Timeline eventos={eventos} /></Card>}
-
-          {tab === 'termo' && (
-            <Card>
-              {!os.termo_texto ? (
-                <EmptyState icon={FileSignature} title="Termo ainda não enviado" text="Ele é liberado ao concluir o check-in." />
-              ) : (
-                <div className="stack">
-                  {os.termo_aceito_em
-                    ? <div className="alert alert-sucesso"><FileSignature size={18} /> Assinado por <b>{os.termo_aceito_nome}</b>{os.termo_documento && ` (${os.termo_documento})`} em {dataHora(os.termo_aceito_em)}</div>
-                    : <div className="alert alert-aviso"><Hourglass size={18} /> Aguardando assinatura do cliente</div>}
-                  <p className="pre termo-text">{os.termo_texto}</p>
-                  {os.termo_assinatura && <img className="signature-img" src={os.termo_assinatura} alt="Assinatura do cliente" />}
-                </div>
-              )}
-            </Card>
-          )}
-        </div>
-
-        <aside className="os-col-side">
-          <Card title="Link do cliente" subtitle="Acompanhamento em tempo real" icon={Link2}>
+      <div className="os-coluna">
+        <Card title="Link do cliente" subtitle="Acompanhamento em tempo real" icon={Link2}>
+          <div className="share-grid">
             <div className="share-link"><span>{link.replace(/^https?:\/\//, '')}</span></div>
             <div className="share-actions">
-              <a className="btn btn-whats btn-block" target="_blank" rel="noreferrer" href={whatsappLink(os.cliente.telefone, mensagemWhats())}>
+              <a className="btn btn-whats" target="_blank" rel="noreferrer" href={whatsappLink(os.cliente.telefone, mensagemWhats())}>
                 <MessageCircle size={18} /> <span>Enviar no WhatsApp</span>
               </a>
-              <div className="btn-row">
-                <Button variant="soft" icon={Copy} onClick={copiar} className="grow">Copiar</Button>
-                <a className="btn btn-soft grow" href={link} target="_blank" rel="noreferrer"><ExternalLink size={18} /> <span>Abrir</span></a>
-              </div>
+              <Button variant="soft" icon={Copy} onClick={copiar} aria-label="Copiar link" title="Copiar link">Copiar</Button>
+              <a className="btn btn-soft" href={link} target="_blank" rel="noreferrer" aria-label="Abrir link do cliente" title="Abrir link do cliente"><ExternalLink size={18} /> <span>Abrir</span></a>
+            </div>
+          </div>
+        </Card>
+
+        <Card title="Resumo" icon={Calculator}>
+          <div className="summary summary-linha">
+            <div><span>Itens</span><strong>{itens.length}</strong></div>
+            <div><span>Orçado</span><strong>{moeda(os.valor_orcado)}</strong></div>
+            <div><span>Aprovado</span><strong className="text-green">{moeda(os.valor_aprovado)}</strong></div>
+            <div><span>Entrada</span><strong>{data(os.created_at)}</strong></div>
+          </div>
+        </Card>
+
+        {a && (
+          <div className={`action-card tom-${a.tom || 'blue'}`}>
+            <span className="action-icon"><a.icon size={22} /></span>
+            <div className="action-text">
+              <h3>{a.titulo}</h3>
+              <p>{a.texto}</p>
+            </div>
+            {a.botao && <div className="action-btn">{a.botao}</div>}
+          </div>
+        )}
+
+        <div className="tabs" role="tablist">
+          {TABS.map((t) => (
+            <button key={t.value} role="tab" className={`tab ${tab === t.value ? 'active' : ''}`}
+              onClick={() => setParams(t.value === 'orcamento' ? {} : { tab: t.value }, { replace: true })}>
+              <t.icon size={16} /> <span>{t.label}</span>
+              {t.value === 'checkin' && fotos.length > 0 && <span className="tab-count">{fotos.length}</span>}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'orcamento' && (
+          <div className="stack">
+          <Card title="Orçamento anexado" icon={Paperclip}
+            subtitle="Já tem o orçamento em outro sistema? Anexe o arquivo (PDF, Excel, CSV…) ou uma foto da tela e informe o valor."
+            action={editavel && <CapturaMidia video={false} rotuloFoto="Foto" loading={enviandoAnexo}
+              onArquivos={enviarAnexos} extra={
+                <label className="btn btn-soft btn-sm">
+                  <Paperclip size={18} /> <span>Anexar arquivo</span>
+                  <input type="file" accept={ACEITE_ANEXO} multiple hidden
+                    onChange={(e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; enviarAnexos(fs) }} />
+                </label>} />}>
+            {anexos.length
+              ? <AnexosLista anexos={anexos} onRemover={editavel ? removerAnexo : null} />
+              : <p className="muted">Nenhum arquivo anexado.</p>}
+
+            <div className="valor-informado">
+              <Field label="Valor orçado (R$)" hint={modoInformado
+                ? 'Este valor é o que o cliente aprova. A lista de itens abaixo não entra no total.'
+                : 'Opcional. Preencha para usar o valor do orçamento anexado em vez da soma dos itens.'}>
+                <div className="valor-informado-row">
+                  <Input inputMode="decimal" placeholder="0,00" value={valorInformado} disabled={!editavel}
+                    onChange={(e) => setValorInformado(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && salvarValorInformado()} />
+                  {editavel && <Button variant="soft" onClick={() => salvarValorInformado()}>Salvar valor</Button>}
+                  {editavel && modoInformado && (
+                    <Button variant="ghost" onClick={() => salvarValorInformado(true)}>Usar soma dos itens</Button>
+                  )}
+                </div>
+              </Field>
+              {os.orcamento_resposta && (
+                <Badge tom={os.orcamento_resposta === 'aprovado' ? 'green' : 'red'} dot>
+                  Cliente {os.orcamento_resposta === 'aprovado' ? 'aprovou' : 'recusou'} em {dataHora(os.orcamento_respondido_em)}
+                </Badge>
+              )}
             </div>
           </Card>
-          <Card title="Resumo" icon={Calculator}>
-            <div className="summary">
-              <div><span>Itens</span><strong>{itens.length}</strong></div>
+
+          <Card title={modoInformado ? 'Itens (não entram no total)' : 'Itens do orçamento'} icon={Calculator}>
+            {editavel && formItem(false)}
+            {itensOrc.length === 0 && !editavel
+              ? <EmptyState icon={Calculator} title="Sem itens no orçamento" />
+              : listaItens(itensOrc, editavel)}
+            {itensAdic.length > 0 && (
+              <>
+                <h4 className="sub-title"><BellRing size={15} /> Serviços adicionais</h4>
+                {listaItens(itensAdic, false)}
+              </>
+            )}
+            {!editavel && !encerrada && os.etapa !== 'aguardando_aprovacao' && (
+              <Button variant="soft" icon={Plus} className="mt" onClick={() => setModalAdicional(true)}>Serviço adicional</Button>
+            )}
+            <div className="totals">
               <div><span>Orçado</span><strong>{moeda(os.valor_orcado)}</strong></div>
-              <div><span>Aprovado</span><strong className="text-green">{moeda(os.valor_aprovado)}</strong></div>
-              <div><span>Entrada</span><strong>{data(os.created_at)}</strong></div>
+              <div className="total-main"><span>Aprovado</span><strong>{moeda(os.valor_aprovado)}</strong></div>
             </div>
           </Card>
-          {!encerrada && (
-            <Button variant="danger-ghost" icon={XCircle} className="btn-block"
-              onClick={() => confirm('Cancelar esta ordem de serviço?') && mudarEtapa('cancelado', 'OS cancelada.')}>
-              Cancelar OS
-            </Button>
-          )}
-        </aside>
+          </div>
+        )}
+
+        {tab === 'checkin' && (
+          <div className="stack">
+            <Card title="Fotos e vídeos do veículo" subtitle="Registre avarias e o estado geral" icon={Camera}
+              action={!encerrada && <CapturaMidia onArquivos={enviarFotos} loading={enviandoFoto} />}>
+              {fotosVeiculo.length
+                ? <Galeria fotos={fotosVeiculo} onRemover={!encerrada ? removerFoto : null} />
+                : <div className="dropzone">
+                    <Camera size={26} /><span>Nenhuma foto ou vídeo ainda</span>
+                    <small>Use os botões Foto e Vídeo para abrir a câmera do aparelho</small>
+                  </div>}
+            </Card>
+            <Card title="Dados de entrada" icon={Gauge}>
+              <div className="kv-grid">
+                <div><Gauge size={16} /><span>KM</span><strong>{os.km_entrada != null ? numero(os.km_entrada) : '—'}</strong></div>
+                <div><Fuel size={16} /><span>Combustível</span><strong>{COMBUSTIVEL.find((c) => c.v === os.combustivel)?.label || '—'}</strong></div>
+                <div><CalendarDays size={16} /><span>Entrada</span><strong>{dataHora(os.created_at)}</strong></div>
+                <div><CalendarClock size={16} /><span>Retorno do orçamento</span><strong>{os.previsao_orcamento ? dataHora(os.previsao_orcamento) : '—'}</strong></div>
+                <div>
+                  <CalendarDays size={16} /><span>Previsão de entrega</span>
+                  {encerrada
+                    ? <strong>{data(os.previsao_entrega)}</strong>
+                    : <input type="date" className="input input-inline" aria-label="Previsão de entrega"
+                        value={os.previsao_entrega || ''} onChange={(e) => salvarPrevisaoEntrega(e.target.value)} />}
+                </div>
+              </div>
+              <ul className="check-view">
+                {Object.entries(os.checklist || {}).map(([k, v]) => (
+                  <li key={k}><span>{k}</span><Badge tom={STATUS_CHECK[v]?.tom} dot>{STATUS_CHECK[v]?.label}</Badge></li>
+                ))}
+              </ul>
+              <h4 className="sub-title">Relato do cliente</h4>
+              {!os.relato_cliente && !os.relato_audio && !fotosRelato.length && <p className="muted">Nada registrado.</p>}
+              {os.relato_cliente && <p className="pre">{os.relato_cliente}</p>}
+              {os.relato_audio && <audio className="relato-player" src={fotoUrl(os.relato_audio)} controls preload="metadata" />}
+              {fotosRelato.length > 0 && <div className="relato-midias"><Galeria fotos={fotosRelato} onRemover={!encerrada ? removerFoto : null} /></div>}
+              {!encerrada && <div className="relato-midias"><span className="field-label">Evidência do relato</span><div className="evidencia"><GravadorAudio valor={null} onChange={(b) => b && salvarAudioRelato(b)} /><CapturaMidia onArquivos={(fs) => enviarFotos(fs, ITEM_RELATO)} loading={enviandoFoto} /></div>{enviandoAudio && <span className="field-hint">Enviando áudio...</span>}</div>}
+              {os.observacoes && <><h4 className="sub-title">Observações</h4><p className="pre">{os.observacoes}</p></>}
+            </Card>
+          </div>
+        )}
+
+        {tab === 'historico' && <Card><Timeline eventos={eventos} /></Card>}
+
+        {tab === 'termo' && (
+          <Card>
+            {!os.termo_texto ? (
+              <EmptyState icon={FileSignature} title="Termo ainda não enviado" text="Ele é liberado ao concluir o check-in." />
+            ) : (
+              <div className="stack">
+                {os.termo_aceito_em
+                  ? <div className="alert alert-sucesso"><FileSignature size={18} /> Assinado por <b>{os.termo_aceito_nome}</b>{os.termo_documento && ` (${os.termo_documento})`} em {dataHora(os.termo_aceito_em)}</div>
+                  : <div className="alert alert-aviso"><Hourglass size={18} /> Aguardando assinatura do cliente</div>}
+                <p className="pre termo-text">{os.termo_texto}</p>
+                {os.termo_assinatura && <img className="signature-img" src={os.termo_assinatura} alt="Assinatura do cliente" />}
+              </div>
+            )}
+          </Card>
+        )}
+
+        {!encerrada && (
+          <Button variant="danger-ghost" icon={XCircle} className="os-cancelar"
+            onClick={() => confirm('Cancelar esta ordem de serviço?') && mudarEtapa('cancelado', 'OS cancelada.')}>
+            Cancelar OS
+          </Button>
+        )}
       </div>
 
       <Modal open={modalAdicional} onClose={() => setModalAdicional(false)} title="Serviço adicional"

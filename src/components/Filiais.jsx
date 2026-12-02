@@ -49,7 +49,7 @@ export default function Filiais() {
     setSalvando(false)
     if (error) {
       const msg = error.message?.includes('foreign key')
-        ? 'Esta filial já tem ordens de serviço e não pode ser excluída.'
+        ? 'Esta filial tem ordens de serviço ou pessoas da equipe e não pode ser excluída. Mude a equipe de filial antes.'
         : mensagemErro(error)
       return toast(msg, 'erro')
     }

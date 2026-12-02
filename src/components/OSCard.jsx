@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { BellRing, CalendarClock, ChevronRight, Store, Hourglass } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { EtapaBadge } from './ui'
-import { moeda, placa, relativo, data, dataHora } from '../lib/format'
+import { moeda, placa, relativo, data, dataHora, numeroOS } from '../lib/format'
 
 export const OS_SELECT =
   'id, numero, filial_id, etapa, created_at, previsao_orcamento, previsao_entrega, valor_orcado, valor_aprovado, adicionais_pendentes, token_publico, ' +
@@ -35,7 +35,7 @@ export default function OSCard({ os }) {
         <div className="os-card-alert"><BellRing size={14} /> {os.adicionais_pendentes} adicional(is) aguardando cliente</div>
       )}
       <div className="os-card-foot">
-        <span className="muted">OS #{os.numero} · {relativo(os.created_at)}</span>
+        <span className="muted">OS {numeroOS(os.numero)} · {relativo(os.created_at)}</span>
         <span className="os-card-val">
           {Number(valor) > 0 ? moeda(valor) : previsao
             ? <span title={previsao.titulo}><previsao.icone size={14} /> {previsao.texto}</span>

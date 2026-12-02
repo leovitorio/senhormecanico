@@ -1,9 +1,12 @@
-import { useState } from 'react'
-import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, ArrowDown, Trash2, Plus, RotateCcw, GripVertical } from 'lucide-react'
 import { CHECKLIST } from '../lib/etapas'
 import { Button, Input } from './ui'
 
-/** Lista editável dos itens do checklist de entrada da oficina. */
+/**
+ * Lista editável dos itens do checklist de entrada da oficina.
+ * Reordenar: arrastar pela alça (mouse ou dedo) ou usar as setas.
+ */
 export default function ChecklistEditor({ itens, onChange, disabled }) {
   const [novo, setNovo] = useState('')
   const lista = itens?.length ? itens : []

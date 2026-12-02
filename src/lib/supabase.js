@@ -117,3 +117,32 @@ export async function uploadAudio(oficinaId, pasta, blob) {
   if (error) throw error
   return caminho
 }
+
+// Tipos aceitos como anexo do orçamento (extensão → tipo enviado ao Storage)
+const TIPOS_ANEXO = {
+  pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
+}
+export const ACEITE_ANEXO = '.pdf,.xls,.xlsx,.csv,.ods,.doc,.docx,.txt,image/*'
+
+/**
+ * Envia um anexo do orçamento. Imagens (ex.: foto da tela do sistema) são comprimidas;
+ * os demais arquivos vão como estão. Retorna os dados para gravar em os_anexos.
+ */
+export async function uploadAnexo(oficinaId, osId, file) {
+  if (file.size > LIMITE_VIDEO_MB * 1024 * 1024) throw new Error(`"${file.name}" passou de ${LIMITE_VIDEO_MB} MB.`)
+  const ext = (file.name.split('.').pop() || '').toLowerCase()
+  if (file.type.startsWith('image/') && !/heic|heif|svg/i.test(file.type + ext)) {
+    const caminho = await uploadImagem(oficinaId, `${osId}/orcamento`, file)
+    return { caminho, nome: file.name.replace(/\.[^.]+$/, '') + '.jpg', tipo_mime: 'image/jpeg', tamanho: file.size }
+  }
+  const tipo = TIPOS_ANEXO[ext]
+  if (!tipo) throw new Error(`Formato não aceito: "${file.name}". Use PDF, Excel, CSV, Word, texto ou imagem.`)
+  const caminho = `${oficinaId}/${osId}/orcamento/${crypto.randomUUID()}.${ext}`
+  const { error } = await supabase.storage.from(BUCKET).upload(caminho, file, { contentType: tipo, cacheControl: '31536000' })
+  if (error) throw error
+  return { caminho, nome: file.name, tipo_mime: tipo, tamanho: file.size }
+}

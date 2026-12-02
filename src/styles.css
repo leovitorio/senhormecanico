@@ -982,3 +982,167 @@ fieldset.config-secao { border: 0; padding: 0; margin: 0; min-width: 0; }
 .erro-card p { color: var(--text-2); font-size: 14.5px; }
 .erro-card code { max-width: 100%; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); word-break: break-word; }
 .erro-acoes { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+
+/* ---------- Carregamento: modal de tela inteira ---------- */
+.loading-overlay {
+  position: fixed; inset: 0; z-index: 80; /* acima dos modais (60), abaixo do visualizador (90) e avisos (100) */
+  display: grid; place-items: center;
+  background: rgba(244, 245, 248, .82); backdrop-filter: blur(6px);
+  opacity: 0; animation: loading-entra .25s .15s var(--ease) forwards; /* atraso evita piscar */
+}
+@keyframes loading-entra { to { opacity: 1; } }
+.loading-box { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.loading-box .spinner-logo { border-radius: 20px; }
+.loading-texto { font-size: 14px; font-weight: 600; color: var(--text-2); }
+/* Vários carregamentos ao mesmo tempo: mostra só um fundo */
+.loading-overlay + .loading-overlay { display: none; }
+
+/* Tela inicial (login) e cadastro: cores sólidas, sem degradês */
+.auth-hero { background: var(--ink); }
+.auth-hero-glow { display: none; }
+.onboarding { background: var(--bg); }
+@media (max-width: 720px) { .auth-panel { background: var(--bg); } }
+
+/* ---------- Detalhe da OS: coluna única ---------- */
+.os-coluna { display: flex; flex-direction: column; gap: 16px; }
+.os-coluna > .card + .card { margin-top: 0; }
+.share-grid { display: flex; align-items: center; gap: 12px; }
+.share-grid .share-link { flex: 1; min-width: 0; margin: 0; }
+.share-grid .share-link span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.share-grid .share-actions { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-shrink: 0; margin: 0; }
+.summary-linha { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.summary-linha > div { flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+.summary-linha strong { font-size: 18px; }
+.os-cancelar { align-self: flex-start; }
+@media (max-width: 1024px) {
+  .share-grid { flex-direction: column; align-items: stretch; }
+  .share-grid .share-actions { flex-wrap: nowrap; }
+  .share-grid .share-actions .btn { flex: 1; min-width: 0; white-space: nowrap; }
+  .share-grid .share-actions .btn-whats { flex: 2; }
+}
+@media (max-width: 720px) {
+  .summary-linha { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .os-cancelar { align-self: stretch; }
+}
+/* Celular: botões lado a lado; Copiar e Abrir só com ícone */
+@media (max-width: 720px) {
+  .share-grid .share-actions .btn:not(.btn-whats) { flex: 0 0 44px; padding: 0; justify-content: center; }
+  .share-grid .share-actions .btn:not(.btn-whats) span { display: none; }
+  .share-grid .share-actions .btn-whats { flex: 1; }
+}
+
+/* ---------- Anexos do orçamento ---------- */
+.anexos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.anexo { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); min-width: 0; }
+.anexo-icone, .anexo-thumb { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: 10px; background: rgba(242, 84, 27, .1); color: var(--brand); overflow: hidden; }
+.anexo-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.anexo-info { display: flex; flex-direction: column; min-width: 0; flex: 1; color: inherit; }
+.anexo-nome { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.anexo-meta { font-size: 12px; color: var(--text-3); }
+.anexo-acao { width: 34px; height: 34px; padding: 0; justify-content: center; flex-shrink: 0; }
+.valor-informado { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.valor-informado-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.valor-informado-row .input { max-width: 220px; font-weight: 700; font-size: 16px; }
+.aprovar-acoes { display: flex; gap: 8px; margin-top: 4px; }
+.aprovar-acoes .btn:last-child { flex: 1; }
+.card-highlight .anexos { grid-template-columns: 1fr; margin-bottom: 12px; }
+@media (max-width: 720px) { .anexos { grid-template-columns: 1fr; } .valor-informado-row .input { max-width: none; flex: 1 1 100%; } }
+
+/* =====================================================================
+   Celular: alturas mínimas de toque (44px), campos sem zoom no iPhone
+   e modais centralizados. Fica no fim para prevalecer sobre ajustes anteriores.
+   ===================================================================== */
+@media (max-width: 720px) {
+  /* campos com 16px: o iPhone não dá zoom ao tocar */
+  .input, .textarea, .select { font-size: 16px; }
+  .input { height: 48px; }
+
+  /* botões: nenhum abaixo de 44px */
+  .btn, .btn-sm { --h: 44px; }
+  .btn-lg { --h: 52px; }
+  .page-head .btn { height: var(--h); }
+  .icon-btn, .sticky-head .icon-btn, .btn.icon-only { width: 44px; height: 44px; }
+  .anexo-acao, .ce-acoes .btn { width: 44px; height: 44px; }
+  .galeria-del { width: 34px; height: 34px; }
+  .head-select .input { height: 44px; font-size: 15px; }
+  .input-inline { height: 44px; max-width: none; }
+
+  /* opções (OK / Atenção / Avaria…), abas e filtros */
+  .segmented-item, .segmented-sm .segmented-item { min-height: 40px; }
+  .tab { min-height: 44px; }
+  .sub-tab, .chip { min-height: 40px; }
+  .grav-pronto audio, .relato-player { height: 44px; }
+
+  /* modais centralizados (antes ficavam presos na parte de baixo) */
+  .modal-backdrop { place-items: center; padding: 16px; }
+  .modal { width: 100%; border-radius: var(--r-xl); max-height: calc(100dvh - 32px); padding-bottom: 0; }
+  .confirm-modal { padding: 26px 20px 20px; }
+  .confirm-modal::before { content: none; }
+  .modal-foot .btn { flex: 1; }
+}
+
+/* ---------- Equipe ---------- */
+.equipe-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.equipe-item { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2); }
+.equipe-item .avatar { width: 42px; height: 42px; }
+.equipe-info { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; flex: 1; }
+.equipe-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-2); }
+.equipe-meta span { display: inline-flex; align-items: center; gap: 5px; }
+.equipe-acoes { display: flex; align-items: center; gap: 4px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+.equipe-acoes .btn-ghost { width: 36px; padding: 0; justify-content: center; }
+@media (max-width: 720px) {
+  .equipe-item { flex-wrap: wrap; }
+  .equipe-acoes { width: 100%; justify-content: flex-start; }
+  .equipe-acoes .btn-ghost { width: 44px; }
+}
+
+/* ---------- Página do convite ---------- */
+.convite { min-height: 100vh; padding: 24px 16px 48px; background: var(--bg); }
+.convite-top { max-width: 520px; margin: 0 auto 20px; }
+.convite-card { max-width: 520px; margin: 0 auto; }
+.convite-oficina { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
+.convite-oficina .avatar { margin-bottom: 8px; }
+.convite-dados { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin-top: 6px; font-size: 14px; color: var(--text-2); }
+.convite-dados span { display: inline-flex; align-items: center; gap: 6px; }
+.convite-acoes { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; text-align: center; }
+.convite-aviso { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; margin-top: 18px; }
+.convites-pendentes { margin-bottom: 16px; border: 1.5px solid var(--brand); }
+.convite-linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+.convite-linha > div { display: flex; flex-direction: column; min-width: 0; }
+
+/* ---------- Foto / Vídeo: escolher câmera ou galeria ---------- */
+.captura-item { position: relative; }
+.captura-menu {
+  position: absolute; z-index: 50; top: calc(100% + 6px); left: 0; min-width: 210px;
+  display: flex; flex-direction: column; padding: 6px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lg);
+  animation: rise .15s var(--ease);
+}
+.captura-menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px;
+  border: 0; border-radius: 10px; background: none; cursor: pointer; text-align: left;
+  font: inherit; font-size: 14.5px; font-weight: 600; color: var(--text);
+}
+.captura-menu button:hover, .captura-menu button:focus-visible { background: var(--surface-2); outline: none; }
+.captura-menu svg { color: var(--brand); flex-shrink: 0; }
+/* no cabeçalho dos cards (à direita) o menu abre alinhado à direita */
+.card-head .captura-item:last-child .captura-menu { left: auto; right: 0; }
+@media (max-width: 720px) {
+  .captura-item { flex: 1; display: flex; }
+  .captura-item > .btn { flex: 1; }
+  .captura-menu { left: 0; right: 0; min-width: 0; }
+}
+
+/* ---------- Evidência do relato: Gravar áudio | Foto | Vídeo lado a lado ---------- */
+.evidencia { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* os blocos internos viram itens da mesma linha */
+.evidencia .gravador, .evidencia .grav-pronto, .evidencia .captura { display: contents; }
+/* player do áudio gravado e mensagens de erro descem para a linha de baixo */
+.evidencia .grav-pronto audio { order: 10; flex: 1 1 100%; max-width: 480px; }
+.evidencia .field-error { order: 11; flex-basis: 100%; }
+.evidencia + .galeria { margin-top: 4px; }
+@media (max-width: 720px) {
+  .evidencia > .btn, .evidencia .gravador > .btn, .evidencia .grav-pronto > .btn, .evidencia .captura-item { flex: 1 1 0; min-width: 0; }
+  .evidencia .grav-ativo { flex: 1 1 100%; }
+  .evidencia .btn span { overflow: hidden; text-overflow: ellipsis; }
+}

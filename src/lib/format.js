@@ -63,3 +63,6 @@ export function montarEndereco(e = {}) {
   const linha = [ruaNum, e.complemento, e.bairro].filter(Boolean).join(' - ')
   return [linha, cidadeUf, e.cep].filter(Boolean).join(', ')
 }
+
+/** Número da OS no formato #0000 (4 dígitos com zeros à esquerda; acima de 9999 segue normal). */
+export const numeroOS = (n) => `#${String(n ?? '').padStart(4, '0')}`

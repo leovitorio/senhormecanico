@@ -38,8 +38,8 @@ export function Input({ icon: Icon, className = '', ...props }) {
   )
 }
 
-export const Textarea = (props) => <textarea className="input textarea" rows={4} {...props} />
-export const Select = ({ children, ...props }) => <select className="input select" {...props}>{children}</select>
+export const Textarea = ({ className = "", ...props }) => <textarea rows={4} {...props} className={`input textarea ${className}`} />
+export const Select = ({ children, className = "", ...props }) => <select {...props} className={`input select ${className}`}>{children}</select>
 
 export function Card({ title, subtitle, action, children, className = '', padded = true, icon: Icon }) {
   return (
@@ -77,12 +77,20 @@ export function EtapaBadge({ etapa, cliente }) {
 }
 
 /** Carregamento com a logo animada (cartola cumprimenta, porca gira, bigode mexe). */
+/**
+ * Carregamento em modal de tela inteira (logo animada no centro).
+ * Vai para o <body> via portal para cobrir menu, cabeçalhos e modais.
+ * Aparece com um pequeno atraso para não piscar em carregamentos rápidos.
+ */
 export function Spinner({ label }) {
-  return (
-    <div className="spinner-wrap" role="status" aria-label={label || 'Carregando'}>
-      <span className="spinner-logo"><LogoMark size={56} animado /></span>
-      {label && <span>{label}</span>}
-    </div>
+  return createPortal(
+    <div className="loading-overlay" role="status" aria-live="polite" aria-label={label || 'Carregando'}>
+      <div className="loading-box">
+        <span className="spinner-logo"><LogoMark size={64} animado /></span>
+        <span className="loading-texto">{label || 'Carregando...'}</span>
+      </div>
+    </div>,
+    document.body,
   )
 }
 

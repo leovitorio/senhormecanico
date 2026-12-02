@@ -95,7 +95,7 @@ export default function GravadorAudio({ valor, onChange }) {
           <Button type="button" variant="soft" size="sm" icon={Mic} onClick={iniciar}>Regravar</Button>
         </div>
       ) : (
-        <Button type="button" variant="soft" size="sm" icon={Mic} onClick={iniciar}>Gravar áudio</Button>
+        <Button type="button" variant="soft" size="sm" icon={Mic} onClick={iniciar} title="Gravar áudio do relato">Áudio</Button>
       )}
 
       {erro && <span className="field-error">{erro}</span>}

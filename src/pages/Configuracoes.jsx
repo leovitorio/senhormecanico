@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext'
 import { useToast } from '../context/ToastContext'
 import { Button, Card, Field, Input, Textarea } from '../components/ui'
 import Filiais from '../components/Filiais'
+import Equipe from '../components/Equipe'
 import ChecklistEditor from '../components/ChecklistEditor'
 import { CHECKLIST } from '../lib/etapas'
 import { SECOES, secaoPorSlug } from '../lib/configSecoes'
@@ -108,6 +109,8 @@ export default function Configuracoes() {
         )}
 
         {secao.slug === 'filiais' && <Filiais />}
+
+        {secao.slug === 'equipe' && <Equipe />}
 
         {secao.slug === 'checklist' && (
           <Card>

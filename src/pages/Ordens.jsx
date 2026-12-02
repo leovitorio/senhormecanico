@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { numeroOS } from '../lib/format'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Search, Plus, ClipboardList, AlertTriangle } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
@@ -29,7 +30,7 @@ export default function Ordens() {
     const t = busca.trim().toLowerCase().replace(/[^a-z0-9à-ú ]/gi, '')
     if (!t) return lista
     return lista.filter((o) =>
-      [o.veiculo?.placa, o.veiculo?.modelo, o.veiculo?.marca, o.cliente?.nome, String(o.numero)]
+      [o.veiculo?.placa, o.veiculo?.modelo, o.veiculo?.marca, o.cliente?.nome, String(o.numero), numeroOS(o.numero)]
         .filter(Boolean).some((v) => v.toLowerCase().includes(t)))
   }, [lista, busca])
 

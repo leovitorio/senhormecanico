@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import { Mail, Lock, ArrowRight, ShieldCheck, Smartphone, Gauge } from 'lucide-react'
 import { supabase, mensagemErro } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
@@ -10,12 +10,15 @@ import Logo from '../components/Logo'
 export default function Login() {
   const { session, carregando } = useAuth()
   const toast = useToast()
-  const [modo, setModo] = useState('entrar')
-  const [email, setEmail] = useState('')
+  const [params] = useSearchParams()
+  // ?voltar=/convite/<token> leva de volta ao convite depois de entrar; ?email= e ?modo=criar vêm do convite
+  const voltar = (params.get('voltar') || '').startsWith('/') ? params.get('voltar') : '/'
+  const [modo, setModo] = useState(params.get('modo') === 'criar' ? 'cadastrar' : 'entrar')
+  const [email, setEmail] = useState(params.get('email') || '')
   const [senha, setSenha] = useState('')
   const [enviando, setEnviando] = useState(false)
 
-  if (!carregando && session) return <Navigate to="/" replace />
+  if (!carregando && session) return <Navigate to={voltar} replace />
 
   async function enviar(e) {
     e.preventDefault()
@@ -27,7 +30,7 @@ export default function Login() {
       } else {
         const { data, error } = await supabase.auth.signUp({
           email, password: senha,
-          options: { emailRedirectTo: window.location.origin + import.meta.env.BASE_URL + 'onboarding' },
+          options: { emailRedirectTo: window.location.origin + import.meta.env.BASE_URL + (voltar === '/' ? 'onboarding' : voltar.slice(1)) },
         })
         if (error) throw error
         if (!data.session) {

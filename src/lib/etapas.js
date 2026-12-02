@@ -43,3 +43,6 @@ export const FILTROS = [
   { key: 'entregues', label: 'Entregues', etapas: ['entregue'] },
   { key: 'todas', label: 'Todas', etapas: null },
 ]
+
+/** Marca das fotos/vídeos do relato do cliente (os_fotos.item). */
+export const ITEM_RELATO = 'Relato do cliente'

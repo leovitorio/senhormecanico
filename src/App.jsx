@@ -13,6 +13,7 @@ const OSDetalhe = lazy(() => import('./pages/OSDetalhe'))
 const Clientes = lazy(() => import('./pages/Clientes'))
 const Configuracoes = lazy(() => import('./pages/Configuracoes'))
 const Acompanhar = lazy(() => import('./pages/Acompanhar'))
+const Convite = lazy(() => import('./pages/Convite'))
 
 function Protegido({ children, exigeOficina = true }) {
   const { session, membro, carregando } = useAuth()
@@ -46,6 +47,7 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/acompanhar/:token" element={<Acompanhar />} />
+        <Route path="/convite/:token" element={<Convite />} />
         <Route path="/onboarding" element={<Protegido exigeOficina={false}><Onboarding /></Protegido>} />
         <Route element={<Protegido><AppLayout /></Protegido>}>
           <Route index element={<Dashboard />} />

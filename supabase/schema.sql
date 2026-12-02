@@ -166,6 +166,7 @@ create table if not exists public.membros (
 );
 alter table public.membros
   add column if not exists filial_id uuid references public.filiais(id) on delete set null;
+alter table public.membros add column if not exists email text;  -- e-mail da conta (para a tela de equipe)
 create index if not exists membros_oficina_idx on public.membros (oficina_id);
 
 -- Função usada nas políticas RLS e como DEFAULT de oficina_id.
@@ -209,6 +210,64 @@ as $$
                     where f.oficina_id = m.oficina_id order by f.created_at limit 1))
     from public.membros m where m.user_id = auth.uid()
 $$;
+
+-- Membros já existentes: preenche o e-mail a partir da conta.
+update public.membros m set email = u.email
+  from auth.users u where u.id = m.user_id and m.email is null;
+
+-- ---------------------------------------------------------------------
+--  Equipe: mecânicos e atendentes de cada filial.
+--  • Todos são cadastrados pelo dono (com ou sem conta no app).
+--  • Quem vai usar o app recebe um convite e entra com a própria conta (mesmo
+--    e-mail); ao aceitar, user_id é preenchido e o acesso é criado em membros.
+--  • Quem não tem celular/conta fica cadastrado sem acesso (user_id nulo).
+-- ---------------------------------------------------------------------
+create table if not exists public.equipe (
+  id          uuid primary key default gen_random_uuid(),
+  oficina_id  uuid not null default public.oficina_do_usuario()
+              references public.oficinas(id) on delete cascade,
+  filial_id   uuid not null references public.filiais(id) on delete restrict,
+  nome        text not null check (length(trim(nome)) > 1),
+  papel       public.papel_membro not null default 'mecanico' check (papel <> 'dono'),
+  telefone    text,
+  email       text,
+  user_id     uuid unique references auth.users(id) on delete set null,  -- conta vinculada (quando tem acesso)
+  created_at  timestamptz not null default now()
+);
+create index if not exists equipe_oficina_idx on public.equipe (oficina_id, filial_id);
+
+-- Membros com acesso que ainda não estão na equipe (bancos anteriores): cadastra.
+insert into public.equipe (oficina_id, filial_id, nome, papel, email, user_id)
+select m.oficina_id,
+       coalesce(m.filial_id, (select f.id from public.filiais f where f.oficina_id = m.oficina_id order by f.created_at limit 1)),
+       coalesce(nullif(trim(m.nome), ''), split_part(coalesce(m.email, 'membro'), '@', 1)),
+       m.papel, m.email, m.user_id
+  from public.membros m
+ where m.papel <> 'dono'
+   and not exists (select 1 from public.equipe e where e.user_id = m.user_id)
+   and exists (select 1 from public.filiais f where f.oficina_id = m.oficina_id);
+
+-- Convites para usar o app (ligados a um cadastro da equipe).
+create table if not exists public.convites (
+  id          uuid primary key default gen_random_uuid(),
+  oficina_id  uuid not null default public.oficina_do_usuario()
+              references public.oficinas(id) on delete cascade,
+  filial_id   uuid not null references public.filiais(id) on delete cascade,
+  email       text not null check (email ~* '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+  nome        text,
+  papel       public.papel_membro not null default 'mecanico' check (papel <> 'dono'),
+  token       text not null unique default replace(gen_random_uuid()::text, '-', ''),
+  status      text not null default 'pendente' check (status in ('pendente', 'aceito', 'cancelado')),
+  equipe_id   uuid references public.equipe(id) on delete cascade,  -- cadastro da pessoa na equipe
+  criado_por  uuid default auth.uid() references auth.users(id) on delete set null,
+  aceito_em   timestamptz,
+  created_at  timestamptz not null default now()
+);
+alter table public.convites add column if not exists equipe_id uuid references public.equipe(id) on delete cascade;
+create index if not exists convites_oficina_idx on public.convites (oficina_id, created_at desc);
+create index if not exists convites_email_idx on public.convites (lower(email)) where status = 'pendente';
+-- um convite pendente por e-mail em cada oficina
+create unique index if not exists convites_pendente_unico on public.convites (oficina_id, lower(email)) where status = 'pendente';
 
 create table if not exists public.clientes (
   id          uuid primary key default gen_random_uuid(),
@@ -293,6 +352,11 @@ create table if not exists public.ordens_servico (
   valor_aprovado        numeric(12,2) not null default 0,
   adicionais_pendentes  smallint      not null default 0,
 
+  -- orçamento informado/anexado (sistema próprio da oficina): substitui a soma dos itens
+  valor_informado         numeric(12,2) check (valor_informado >= 0),
+  orcamento_resposta      text check (orcamento_resposta in ('aprovado', 'recusado')),
+  orcamento_respondido_em timestamptz,
+
   -- marcos de tempo => análise de lead time
   orcamento_enviado_em  timestamptz,
   aprovado_em           timestamptz,
@@ -311,6 +375,10 @@ create table if not exists public.ordens_servico (
 alter table public.ordens_servico add column if not exists filial_id uuid references public.filiais(id);
 alter table public.ordens_servico add column if not exists previsao_orcamento timestamptz;
 alter table public.ordens_servico add column if not exists relato_audio text;
+alter table public.ordens_servico
+  add column if not exists valor_informado numeric(12,2) check (valor_informado >= 0),
+  add column if not exists orcamento_resposta text check (orcamento_resposta in ('aprovado', 'recusado')),
+  add column if not exists orcamento_respondido_em timestamptz;
 update public.ordens_servico o
    set filial_id = (select f.id from public.filiais f
                      where f.oficina_id = o.oficina_id order by f.created_at limit 1)
@@ -370,6 +438,20 @@ alter table public.os_fotos
   add column if not exists tipo text not null default 'foto' check (tipo in ('foto', 'video')),
   add column if not exists item text;
 create index if not exists os_fotos_os_idx on public.os_fotos (os_id);
+
+-- Arquivos do orçamento (PDF, planilhas, CSV, imagens/fotos da tela) para o cliente consultar e aprovar.
+create table if not exists public.os_anexos (
+  id          uuid primary key default gen_random_uuid(),
+  oficina_id  uuid not null default public.oficina_do_usuario()
+              references public.oficinas(id) on delete cascade,
+  os_id       uuid not null references public.ordens_servico(id) on delete cascade,
+  caminho     text not null,     -- caminho no bucket "senhor_mecanico"
+  nome        text not null,     -- nome original do arquivo
+  tipo_mime   text,
+  tamanho     integer,           -- bytes
+  created_at  timestamptz not null default now()
+);
+create index if not exists os_anexos_os_idx on public.os_anexos (os_id, created_at);
 
 create table if not exists public.os_eventos (
   id          bigint generated always as identity primary key,
@@ -451,7 +533,11 @@ begin
           select o.termo_padrao into new.termo_texto
             from public.oficinas o where o.id = new.oficina_id;
         end if;
-      when 'aguardando_aprovacao' then new.orcamento_enviado_em := now();
+      when 'aguardando_aprovacao' then
+        new.orcamento_enviado_em := now();
+        -- novo envio: zera a resposta anterior do orçamento informado
+        new.orcamento_resposta := null;
+        new.orcamento_respondido_em := null;
       when 'aprovado'    then new.aprovado_em   := coalesce(new.aprovado_em, now());
       when 'em_execucao' then new.iniciado_em   := coalesce(new.iniciado_em, now());
       when 'finalizado'  then new.finalizado_em := now();
@@ -485,22 +571,49 @@ drop trigger if exists os_evento on public.ordens_servico;
 create trigger os_evento after insert or update of etapa on public.ordens_servico
   for each row execute function public.tg_os_evento();
 
+-- Recalcula os totais da OS.
+--  • Orçamento por itens: soma dos itens (recusados fora do orçado; aprovado = itens aprovados).
+--  • Orçamento informado (valor_informado preenchido, ex.: anexo de outro sistema):
+--      orçado   = valor informado + adicionais não recusados
+--      aprovado = valor informado (se o cliente aprovou) + adicionais aprovados
+--    Itens que não são adicionais são ignorados nesse modo.
+create or replace function public.recalcular_totais(p_os uuid)
+returns void language sql security definer set search_path = '' as $$
+  update public.ordens_servico o set
+    valor_orcado = case when o.valor_informado is null then t.orcado
+                        else o.valor_informado + t.adic_orcado end,
+    valor_aprovado = case when o.valor_informado is null then t.aprovado
+                          else (case when o.orcamento_resposta = 'aprovado' then o.valor_informado else 0 end)
+                               + t.adic_aprovado end,
+    adicionais_pendentes = t.pend
+  from (
+    select coalesce(sum(subtotal) filter (where status <> 'recusado'), 0)                 as orcado,
+           coalesce(sum(subtotal) filter (where status = 'aprovado'), 0)                  as aprovado,
+           coalesce(sum(subtotal) filter (where adicional and status <> 'recusado'), 0)   as adic_orcado,
+           coalesce(sum(subtotal) filter (where adicional and status = 'aprovado'), 0)    as adic_aprovado,
+           count(*) filter (where adicional and status = 'pendente')::smallint            as pend
+      from public.os_itens where os_id = p_os
+  ) t
+  where o.id = p_os
+$$;
+
+-- Valor informado ou resposta do cliente mudaram: recalcula.
+create or replace function public.tg_os_totais()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.recalcular_totais(new.id);
+  return null;
+end $$;
+drop trigger if exists os_totais on public.ordens_servico;
+create trigger os_totais after update of valor_informado, orcamento_resposta on public.ordens_servico
+  for each row execute function public.tg_os_totais();
+
 -- Recalcula totais da OS sempre que itens mudam
 create or replace function public.tg_itens_totais()
 returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_os uuid := coalesce(new.os_id, old.os_id);
 begin
-  update public.ordens_servico o set
-    valor_orcado         = t.orcado,
-    valor_aprovado       = t.aprovado,
-    adicionais_pendentes = t.pend
-  from (
-    select coalesce(sum(subtotal) filter (where status <> 'recusado'), 0) as orcado,
-           coalesce(sum(subtotal) filter (where status = 'aprovado'), 0)  as aprovado,
-           count(*) filter (where adicional and status = 'pendente')::smallint as pend
-      from public.os_itens where os_id = v_os
-  ) t
-  where o.id = v_os;
+  perform public.recalcular_totais(v_os);
 
   if tg_op = 'INSERT' and new.adicional then
     insert into public.os_eventos (oficina_id, os_id, tipo, titulo, descricao, autor)
@@ -539,13 +652,94 @@ begin
   values (v_id, 'Matriz', p_telefone, p_cnpj, p_endereco,
           p_cep, p_logradouro, p_numero, p_complemento, p_bairro, p_cidade, upper(p_uf));
   -- dono: filial_id nulo = acesso a todas
-  insert into public.membros (user_id, oficina_id, nome, papel)
-  values (auth.uid(), v_id, p_nome_usuario, 'dono');
+  insert into public.membros (user_id, oficina_id, nome, papel, email)
+  values (auth.uid(), v_id, p_nome_usuario, 'dono', (select email from auth.users where id = auth.uid()));
   -- checklist inicial
   insert into public.checklist_itens (oficina_id, nome, ordem)
   select v_id, x.nome, x.ord from unnest(public.checklist_padrao()) with ordinality as x(nome, ord);
   return v_id;
 end $$;
+
+-- ---------------------------------------------------------------------
+--  RPCs — equipe (convites)
+-- ---------------------------------------------------------------------
+-- Dados do convite para a tela do link (pode ser vista antes do login).
+create or replace function public.convite_info(p_token text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'email', c.email, 'nome', c.nome, 'papel', c.papel, 'status', c.status,
+    'oficina', o.nome, 'logo_url', o.logo_url, 'filial', f.nome)
+  from public.convites c
+  join public.oficinas o on o.id = c.oficina_id
+  join public.filiais f on f.id = c.filial_id
+  where c.token = p_token
+$$;
+
+-- Convites pendentes para o e-mail da conta logada.
+create or replace function public.meus_convites()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'token', c.token, 'nome', c.nome, 'papel', c.papel,
+           'oficina', o.nome, 'logo_url', o.logo_url, 'filial', f.nome) order by c.created_at desc), '[]'::jsonb)
+  from public.convites c
+  join public.oficinas o on o.id = c.oficina_id
+  join public.filiais f on f.id = c.filial_id
+  where c.status = 'pendente'
+    and lower(c.email) = lower((select email from auth.users where id = auth.uid()))
+$$;
+
+-- Aceita o convite: a conta precisa ter o mesmo e-mail e não pode estar em outra oficina.
+create or replace function public.aceitar_convite(p_token text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare v public.convites; v_email text;
+begin
+  if auth.uid() is null then raise exception 'Entre na sua conta para aceitar o convite'; end if;
+  select * into v from public.convites where token = p_token for update;
+  if not found then raise exception 'Convite não encontrado'; end if;
+  if v.status <> 'pendente' then raise exception 'Este convite não está mais disponível'; end if;
+  select email into v_email from auth.users where id = auth.uid();
+  if lower(v_email) <> lower(v.email) then
+    raise exception 'Este convite foi enviado para %. Entre com essa conta para aceitar.', v.email;
+  end if;
+  if exists (select 1 from public.membros where user_id = auth.uid()) then
+    raise exception 'Sua conta já faz parte de uma oficina';
+  end if;
+
+  -- cadastro na equipe: usa o do convite (com filial/função atuais) ou cria um
+  if v.equipe_id is not null then
+    update public.equipe set user_id = auth.uid(), email = v_email where id = v.equipe_id
+    returning filial_id, papel, nome into v.filial_id, v.papel, v.nome;
+  else
+    insert into public.equipe (oficina_id, filial_id, nome, papel, email, user_id)
+    values (v.oficina_id, v.filial_id, coalesce(nullif(trim(v.nome), ''), split_part(v_email, '@', 1)), v.papel, v_email, auth.uid());
+  end if;
+
+  insert into public.membros (user_id, oficina_id, filial_id, nome, papel, email)
+  values (auth.uid(), v.oficina_id, v.filial_id, coalesce(nullif(trim(v.nome), ''), split_part(v_email, '@', 1)), v.papel, v_email);
+  update public.convites set status = 'aceito', aceito_em = now() where id = v.id;
+  return v.oficina_id;
+end $$;
+
+-- Equipe → acesso: mudar filial/função de quem tem conta atualiza a permissão;
+-- remover da equipe retira o acesso ao app.
+create or replace function public.tg_equipe_acesso()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'DELETE' then
+    if old.user_id is not null then
+      delete from public.membros where user_id = old.user_id and papel <> 'dono';
+    end if;
+    return old;
+  end if;
+  if new.user_id is not null then
+    update public.membros set filial_id = new.filial_id, papel = new.papel, nome = new.nome
+     where user_id = new.user_id and papel <> 'dono';
+  end if;
+  return new;
+end $$;
+drop trigger if exists equipe_acesso on public.equipe;
+create trigger equipe_acesso after update of filial_id, papel, nome or delete on public.equipe
+  for each row execute function public.tg_equipe_acesso();
 
 -- Salva a lista de itens do checklist de uma vez (somente o dono):
 -- remove os que saíram, inclui os novos e grava a ordem. Tudo numa transação.
@@ -618,6 +812,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     'termo_aceito_nome', o.termo_aceito_nome,
     'valor_orcado', o.valor_orcado, 'valor_aprovado', o.valor_aprovado,
     'adicionais_pendentes', o.adicionais_pendentes,
+    'valor_informado', o.valor_informado, 'orcamento_resposta', o.orcamento_resposta,
     'finalizado_em', o.finalizado_em, 'entregue_em', o.entregue_em,
     'oficina', jsonb_build_object('nome', f.nome, 'filial', fi.nome,
                                   'telefone', fi.telefone,
@@ -637,6 +832,10 @@ returns jsonb language sql stable security definer set search_path = '' as $$
                                                            'tipo', p.tipo, 'item', p.item)
                  order by p.created_at)
                from public.os_fotos p where p.os_id = o.id), '[]'::jsonb),
+    'anexos', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'caminho', x.caminho, 'nome', x.nome,
+                                                           'tipo_mime', x.tipo_mime, 'tamanho', x.tamanho)
+                 order by x.created_at)
+               from public.os_anexos x where x.os_id = o.id), '[]'::jsonb),
     'eventos', coalesce((select jsonb_agg(jsonb_build_object(
                  'titulo', e.titulo, 'descricao', e.descricao, 'autor', e.autor,
                  'created_at', e.created_at) order by e.created_at desc)
@@ -707,6 +906,29 @@ begin
   end if;
 end $$;
 
+-- Cliente aprova ou recusa o orçamento informado/anexado (como um todo).
+create or replace function public.responder_orcamento_informado(p_token text, p_aprovar boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_os public.ordens_servico;
+begin
+  select * into v_os from public.ordens_servico where token_publico = p_token for update;
+  if not found then raise exception 'Ordem de serviço não encontrada'; end if;
+  if v_os.etapa <> 'aguardando_aprovacao' then raise exception 'Este orçamento não está aguardando aprovação'; end if;
+  if v_os.valor_informado is null then raise exception 'Este orçamento deve ser respondido item a item'; end if;
+
+  perform set_config('senhor_mecanico.autor', 'cliente', true);
+  update public.ordens_servico set
+    orcamento_resposta      = case when p_aprovar then 'aprovado' else 'recusado' end,
+    orcamento_respondido_em = now(),
+    etapa = case when p_aprovar then 'aprovado'::public.etapa_os else 'orcamento'::public.etapa_os end
+  where id = v_os.id;
+
+  insert into public.os_eventos (oficina_id, os_id, tipo, titulo, descricao, autor)
+  values (v_os.oficina_id, v_os.id, 'aprovacao',
+          case when p_aprovar then 'Cliente aprovou o orçamento' else 'Cliente recusou o orçamento' end,
+          'Valor: R$ ' || translate(to_char(v_os.valor_informado, 'FM999,999,990.00'), ',.', '.,'), 'cliente');
+end $$;
+
 -- ---------------------------------------------------------------------
 --  Segurança: RLS + privilégios
 -- ---------------------------------------------------------------------
@@ -714,12 +936,15 @@ alter table public.oficinas       enable row level security;
 alter table public.filiais        enable row level security;
 alter table public.checklist_itens enable row level security;
 alter table public.membros        enable row level security;
+alter table public.convites       enable row level security;
+alter table public.equipe         enable row level security;
 alter table public.clientes       enable row level security;
 alter table public.veiculos       enable row level security;
 alter table public.ordens_servico enable row level security;
 alter table public.os_itens       enable row level security;
 alter table public.os_fotos       enable row level security;
 alter table public.os_eventos     enable row level security;
+alter table public.os_anexos      enable row level security;
 alter table public.marcas         enable row level security;
 alter table public.modelos        enable row level security;
 
@@ -758,6 +983,32 @@ create policy checklist_itens_dono on public.checklist_itens for all to authenti
 drop policy if exists membros_select on public.membros;
 create policy membros_select on public.membros for select to authenticated
   using (oficina_id = (select public.oficina_do_usuario()));
+-- Dono gerencia a equipe (filial, função, remoção), mas não altera nem remove a si mesmo.
+drop policy if exists membros_dono_update on public.membros;
+create policy membros_dono_update on public.membros for update to authenticated
+  using (oficina_id = (select public.oficina_do_usuario()) and (select public.e_dono()) and user_id <> auth.uid())
+  with check (oficina_id = (select public.oficina_do_usuario()) and papel <> 'dono'
+              and filial_id in (select id from public.filiais where oficina_id = (select public.oficina_do_usuario())));
+drop policy if exists membros_dono_delete on public.membros;
+create policy membros_dono_delete on public.membros for delete to authenticated
+  using (oficina_id = (select public.oficina_do_usuario()) and (select public.e_dono()) and user_id <> auth.uid());
+
+-- Equipe: todos da oficina veem; só o dono cadastra, altera e remove.
+drop policy if exists equipe_select on public.equipe;
+create policy equipe_select on public.equipe for select to authenticated
+  using (oficina_id = (select public.oficina_do_usuario()));
+drop policy if exists equipe_dono on public.equipe;
+create policy equipe_dono on public.equipe for all to authenticated
+  using (oficina_id = (select public.oficina_do_usuario()) and (select public.e_dono()))
+  with check (oficina_id = (select public.oficina_do_usuario()) and (select public.e_dono())
+              and filial_id in (select id from public.filiais where oficina_id = (select public.oficina_do_usuario())));
+
+-- Convites: só o dono vê e gerencia (o convidado usa as funções convite_info/aceitar_convite).
+drop policy if exists convites_dono on public.convites;
+create policy convites_dono on public.convites for all to authenticated
+  using (oficina_id = (select public.oficina_do_usuario()) and (select public.e_dono()))
+  with check (oficina_id = (select public.oficina_do_usuario()) and (select public.e_dono())
+              and filial_id in (select id from public.filiais where oficina_id = (select public.oficina_do_usuario())));
 
 -- Clientes e veículos: compartilhados entre as filiais da oficina.
 do $$
@@ -780,11 +1031,11 @@ create policy ordens_servico_tenant on public.ordens_servico for all to authenti
   with check (oficina_id = (select public.oficina_do_usuario())
               and filial_id in (select public.filiais_do_usuario()));
 
--- Itens, fotos e eventos seguem a OS (a RLS da OS vale dentro do exists).
+-- Itens, fotos, eventos e anexos seguem a OS (a RLS da OS vale dentro do exists).
 do $$
 declare t text;
 begin
-  foreach t in array array['os_itens','os_fotos','os_eventos'] loop
+  foreach t in array array['os_itens','os_fotos','os_eventos','os_anexos'] loop
     execute format('drop policy if exists %I_tenant on public.%I', t, t);
     execute format(
       'create policy %I_tenant on public.%I for all to authenticated
@@ -806,16 +1057,23 @@ grant execute on all functions in schema public to authenticated, service_role;
 grant execute on function public.os_publica(text)                          to anon;
 grant execute on function public.aceitar_termo(text, text, text, text)     to anon;
 grant execute on function public.responder_orcamento(text, uuid[], uuid[]) to anon;
+grant execute on function public.responder_orcamento_informado(text, boolean)     to anon;
+grant execute on function public.convite_info(text)                         to anon;
 
 -- ---------------------------------------------------------------------
---  Storage: fotos, vídeos e áudios do check-in e logo (pasta = id da oficina)
+--  Storage: fotos, vídeos, áudios, anexos do orçamento e logo (pasta = id da oficina)
 --  Vídeos até 50 MB (limite por arquivo do plano gratuito do Supabase).
 -- ---------------------------------------------------------------------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('senhor_mecanico', 'senhor_mecanico', true, 52428800,
         array['image/jpeg','image/png','image/webp',
               'video/mp4','video/quicktime','video/webm','video/3gpp',
-              'audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/aac','audio/wav','audio/x-m4a','audio/3gpp','audio/amr'])
+              'audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/aac','audio/wav','audio/x-m4a','audio/3gpp','audio/amr',
+              -- anexos do orçamento
+              'application/pdf','text/csv','text/plain',
+              'application/vnd.ms-excel','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'application/vnd.oasis.opendocument.spreadsheet',
+              'application/msword','application/vnd.openxmlformats-officedocument.wordprocessingml.document'])
 on conflict (id) do update
   set file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;

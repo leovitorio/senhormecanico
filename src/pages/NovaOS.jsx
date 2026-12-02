@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { supabase, mensagemErro, uploadMidia, uploadAudio, eVideo } from '../lib/supabase'
 import { placa as fmtPlaca, telefone as fmtTel } from '../lib/format'
-import { CHECKLIST, STATUS_CHECK, COMBUSTIVEL } from '../lib/etapas'
+import { CHECKLIST, STATUS_CHECK, COMBUSTIVEL, ITEM_RELATO } from '../lib/etapas'
 import { useToast } from '../context/ToastContext'
 import { useAuth } from '../context/AuthContext'
 import { Button, Card, Field, Input, Segmented, Select, Textarea, Spinner } from '../components/ui'
@@ -152,7 +152,7 @@ export default function NovaOS() {
 
       // Envia só as mídias de itens que ainda exigem registro + as gerais.
       const enviar = Object.entries(midias)
-        .filter(([item]) => !item || EXIGE_FOTO.includes(checkin.checklist[item]))
+        .filter(([item]) => !item || item === ITEM_RELATO || EXIGE_FOTO.includes(checkin.checklist[item]))
         .flatMap(([, lista]) => lista)
       let falhas = 0
       if (relatoAudio) {
@@ -311,8 +311,12 @@ export default function NovaOS() {
                 placeholder="Ex.: barulho na suspensão dianteira ao passar em lombadas" />
             </Field>
             <div className="relato-audio">
-              <span className="field-label">Ou grave o relato em áudio</span>
-              <GravadorAudio valor={relatoAudio} onChange={setRelatoAudio} />
+              <span className="field-label">Evidência do relato</span>
+              <div className="evidencia">
+                <GravadorAudio valor={relatoAudio} onChange={setRelatoAudio} />
+                <CapturaMidia onArquivos={(fs) => anexar(ITEM_RELATO, fs)} />
+              </div>
+              <Galeria compacta fotos={midias[ITEM_RELATO] || []} onRemover={(m) => removerMidia(ITEM_RELATO, m)} />
             </div>
           </Card>
 

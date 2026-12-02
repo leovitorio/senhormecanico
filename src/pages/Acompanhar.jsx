@@ -5,13 +5,14 @@ import {
   ShieldCheck, Gauge, Fuel, CalendarDays, BellRing, PartyPopper, SearchX, RefreshCw, Phone,
 } from 'lucide-react'
 import { supabase, mensagemErro, fotoUrl } from '../lib/supabase'
-import { moeda, placa, data, dataHora, numero, whatsappLink, iniciais } from '../lib/format'
-import { etapaInfo, STATUS_CHECK, COMBUSTIVEL } from '../lib/etapas'
+import { moeda, placa, data, dataHora, numero, whatsappLink, iniciais, numeroOS } from '../lib/format'
+import { etapaInfo, STATUS_CHECK, COMBUSTIVEL, ITEM_RELATO } from '../lib/etapas'
 import { useToast } from '../context/ToastContext'
 import { Badge, Button, Card, Field, Input, Spinner } from '../components/ui'
 import Stepper from '../components/Stepper'
 import SignaturePad from '../components/SignaturePad'
 import Galeria from '../components/Galeria'
+import AnexosLista from '../components/AnexosLista'
 import Timeline from '../components/Timeline'
 import Logo from '../components/Logo'
 
@@ -78,7 +79,7 @@ export default function Acompanhar() {
       <section className={`public-hero tom-${e.tom}`}>
         <div className="public-hero-top">
           <span className="plate lg">{placa(os.veiculo.placa)}</span>
-          <span className="muted-light">OS #{os.numero}</span>
+          <span className="muted-light">OS {numeroOS(os.numero)}</span>
         </div>
         <h1>{[os.veiculo.marca, os.veiculo.modelo].filter(Boolean).join(' ') || 'Seu veículo'}</h1>
         <p className="muted-light">Olá, {os.cliente.nome.split(' ')[0]}! Acompanhe aqui cada etapa do serviço.</p>
@@ -123,7 +124,7 @@ export default function Acompanhar() {
             <div><Fuel size={16} /><span>Combustível</span><strong>{COMBUSTIVEL.find((c) => c.v === os.combustivel)?.label || '—'}</strong></div>
             <div><CalendarDays size={16} /><span>Entrada</span><strong>{dataHora(os.created_at)}</strong></div>
           </div>
-          {os.fotos.length > 0 && <Galeria fotos={os.fotos} />}
+          {os.fotos.some((m) => m.item !== ITEM_RELATO) && <Galeria fotos={os.fotos.filter((m) => m.item !== ITEM_RELATO)} />}
           <details className="details">
             <summary>Ver checklist completo</summary>
             <ul className="check-view">
@@ -131,9 +132,10 @@ export default function Acompanhar() {
                 <li key={k}><span>{k}</span><Badge tom={STATUS_CHECK[v]?.tom} dot>{STATUS_CHECK[v]?.label}</Badge></li>
               ))}
             </ul>
-            {(os.relato_cliente || os.relato_audio) && <h4 className="sub-title">Seu relato</h4>}
+            {(os.relato_cliente || os.relato_audio || os.fotos.some((m) => m.item === ITEM_RELATO)) && <h4 className="sub-title">Seu relato</h4>}
             {os.relato_cliente && <p className="pre">{os.relato_cliente}</p>}
             {os.relato_audio && <audio className="relato-player" src={fotoUrl(os.relato_audio)} controls preload="metadata" />}
+            {os.fotos.some((m) => m.item === ITEM_RELATO) && <div className="relato-midias"><Galeria fotos={os.fotos.filter((m) => m.item === ITEM_RELATO)} /></div>}
             {os.observacoes && <><h4 className="sub-title">Observações da oficina</h4><p className="pre">{os.observacoes}</p></>}
           </details>
         </Card>
@@ -147,7 +149,7 @@ export default function Acompanhar() {
         {os.oficina.telefone && (
           <div className="public-contact">
             <a className="btn btn-whats btn-block btn-lg" target="_blank" rel="noreferrer"
-              href={whatsappLink(os.oficina.telefone, `Olá! Sobre a OS #${os.numero} do veículo ${placa(os.veiculo.placa)}:`)}>
+              href={whatsappLink(os.oficina.telefone, `Olá! Sobre a OS ${numeroOS(os.numero)} do veículo ${placa(os.veiculo.placa)}:`)}>
               <MessageCircle size={20} /> <span>Falar com a oficina</span>
             </a>
             <a className="btn btn-soft btn-block" href={`tel:${os.oficina.telefone}`}><Phone size={18} /> <span>{os.oficina.telefone}</span></a>
@@ -199,7 +201,47 @@ function TermoCard({ os, token, onDone }) {
   )
 }
 
+/** Orçamento informado/anexado: o cliente consulta os arquivos e aprova ou recusa o valor total. */
+function AprovacaoInformadaCard({ os, token, onDone }) {
+  const toast = useToast()
+  const [enviando, setEnviando] = useState(null)
+
+  async function responder(aprovar) {
+    if (!aprovar && !confirm('Recusar o orçamento? A oficina será avisada.')) return
+    setEnviando(aprovar ? 'sim' : 'nao')
+    const { error } = await supabase.rpc('responder_orcamento_informado', { p_token: token, p_aprovar: aprovar })
+    setEnviando(null)
+    if (error) return toast(mensagemErro(error), 'erro')
+    toast(aprovar ? 'Orçamento aprovado! A oficina foi avisada.' : 'Resposta enviada à oficina.')
+    onDone()
+  }
+
+  return (
+    <Card className="card-highlight" icon={FileSignature} title="Orçamento para aprovação"
+      subtitle={(os.anexos || []).length ? 'Confira os arquivos enviados pela oficina' : 'Confira o valor e responda à oficina'}>
+      <AnexosLista anexos={os.anexos || []} />
+      <div className="approve-total">
+        <span>Valor do orçamento</span>
+        <strong>{moeda(os.valor_informado)}</strong>
+      </div>
+      <div className="aprovar-acoes">
+        <Button variant="ghost" icon={X} loading={enviando === 'nao'} disabled={!!enviando} onClick={() => responder(false)}>Recusar</Button>
+        <Button size="lg" icon={Check} loading={enviando === 'sim'} disabled={!!enviando} onClick={() => responder(true)}>
+          Aprovar {moeda(os.valor_informado)}
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
 function AprovacaoCard({ os, token, onDone }) {
+  if (os.etapa === 'aguardando_aprovacao' && os.valor_informado != null) {
+    return <AprovacaoInformadaCard os={os} token={token} onDone={onDone} />
+  }
+  return <AprovacaoItensCard os={os} token={token} onDone={onDone} />
+}
+
+function AprovacaoItensCard({ os, token, onDone }) {
   const toast = useToast()
   const pendentes = useMemo(() => {
     if (os.etapa === 'aguardando_aprovacao') return os.itens.filter((i) => i.status === 'pendente')
@@ -263,6 +305,23 @@ function AprovacaoCard({ os, token, onDone }) {
 }
 
 function OrcamentoResumo({ os }) {
+  // Orçamento informado: depois de enviado, mostra os anexos e a situação
+  if (os.valor_informado != null) {
+    if (os.etapa === 'aguardando_aprovacao' || (!(os.anexos || []).length && !os.orcamento_resposta)) return null
+    return (
+      <Card title="Orçamento" icon={Wrench}>
+        <AnexosLista anexos={os.anexos || []} />
+        {os.orcamento_resposta && (
+          <div className="totals">
+            <div className="total-main">
+              <span>{os.orcamento_resposta === 'aprovado' ? 'Total aprovado' : 'Orçamento recusado'}</span>
+              <strong>{moeda(os.orcamento_resposta === 'aprovado' ? os.valor_aprovado : os.valor_informado)}</strong>
+            </div>
+          </div>
+        )}
+      </Card>
+    )
+  }
   const visiveis = os.itens.filter((i) => i.status !== 'pendente')
   if (!visiveis.length) return null
   return (

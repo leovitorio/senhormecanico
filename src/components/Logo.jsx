@@ -22,6 +22,8 @@ export function LogoMark({ size = 34, variante = 'escuro', animado = false }) {
         </linearGradient>
       </defs>
       <rect width="64" height="64" rx="18" fill={`url(#g${id})`} />
+      {/* desce 3,28 para centralizar cartola + bigode no quadro (margem 14,28 em cima e embaixo) */}
+      <g transform="translate(0 3.28)">
       <g className="lm-hat">
         <rect x="21" y="11" width="22" height="20" rx="3.5" fill={c.chapeu} />
         <rect x="13" y="29" width="38" height="5" rx="2.5" fill={c.chapeu} />
@@ -36,6 +38,7 @@ export function LogoMark({ size = 34, variante = 'escuro', animado = false }) {
         d="M32 41.5c-2.6-3.4-7.6-4.4-11.4-2-2.6 1.7-5.4 1.8-7.6.2 1 4.6 5.6 7.4 11 6.6 3.6-.6 6.4-2.4 8-4.8 1.6 2.4 4.4 4.2 8 4.8 5.4.8 10-2 11-6.6-2.2 1.6-5 1.5-7.6-.2-3.8-2.4-8.8-1.4-11.4 2z"
         fill={c.bigode}
       />
+      </g>
     </svg>
   )
 }
