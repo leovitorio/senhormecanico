@@ -1,13 +1,24 @@
-# Publica o app no GitHub Pages a cada push na branch main.
-# Requer, em Settings → Secrets and variables → Actions:
-#   VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY
+# A cada push na branch main:
+#   1. banco  – se supabase/schema.sql mudou, aplica no Supabase (uma transação só;
+#               qualquer erro desfaz tudo e interrompe a publicação)
+#   2. build  – compila o app
+#   3. deploy – publica no GitHub Pages
+#
+# Configuração (Settings → Secrets and variables → Actions):
+#   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY  – usados pelo app
+#   SUPABASE_DB_URL                            – conexão do banco (Session pooler), para aplicar o SQL
 # e em Settings → Pages → Source: "GitHub Actions".
-name: Publicar no GitHub Pages
+name: Publicar (banco + site)
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      aplicar_sql:
+        description: Aplicar supabase/schema.sql mesmo sem alterações
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,11 +26,43 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  cancel-in-progress: true
+  group: publicar
+  cancel-in-progress: false   # nunca interromper uma alteração de banco no meio
 
 jobs:
+  banco:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: O schema mudou?
+        id: mudou
+        run: |
+          if [ "${{ inputs.aplicar_sql }}" = "true" ] \
+             || ! git rev-parse -q --verify HEAD~1 >/dev/null \
+             || ! git diff --quiet HEAD~1 HEAD -- supabase/schema.sql; then
+            echo "aplicar=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "aplicar=false" >> "$GITHUB_OUTPUT"
+            echo "schema.sql sem alterações — banco não será tocado."
+          fi
+
+      - name: Aplicar supabase/schema.sql
+        if: steps.mudou.outputs.aplicar == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ -z "$SUPABASE_DB_URL" ]; then
+            echo "::warning::Segredo SUPABASE_DB_URL não configurado — o SQL não foi aplicado. Rode supabase/schema.sql manualmente no SQL Editor."
+            exit 0
+          fi
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 --single-transaction -q -f supabase/schema.sql
+          echo "schema.sql aplicado com sucesso."
+
   build:
+    needs: banco
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
